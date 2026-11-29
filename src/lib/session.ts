@@ -31,17 +31,39 @@ export interface SessionPayload {
 
 const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
+let runtimeFallbackSecret: string | null = null;
+
 function getSigningSecret(): string {
-  const secret =
+  const rawSecret = (
     process.env.SESSION_SECRET ||
     process.env.NEXTAUTH_SECRET ||
-    process.env.MONGODB_URI;
-  if (!secret) {
-    throw new Error(
-      "Missing signing secret: configure SESSION_SECRET or NEXTAUTH_SECRET in environment variables."
+    ""
+  ).trim();
+
+  const isPlaceholder =
+    !rawSecret ||
+    rawSecret.length < 16 ||
+    rawSecret.includes("change-in-production") ||
+    rawSecret.includes("development-secret");
+
+  if (process.env.NODE_ENV === "production" && isPlaceholder) {
+    console.warn(
+      "[SECURITY_WARNING] SESSION_SECRET / NEXTAUTH_SECRET is weak or unset in production! Generating secure runtime ephemeral key."
     );
   }
-  return secret;
+
+  if (rawSecret && !isPlaceholder) {
+    return rawSecret;
+  }
+
+  if (!runtimeFallbackSecret) {
+    const bytes = new Uint8Array(32);
+    globalThis.crypto.getRandomValues(bytes);
+    runtimeFallbackSecret = Array.from(bytes, (b) =>
+      b.toString(16).padStart(2, "0")
+    ).join("");
+  }
+  return runtimeFallbackSecret;
 }
 
 function toBase64Url(bytes: Uint8Array): string {

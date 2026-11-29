@@ -1,10 +1,21 @@
 import { NextResponse } from "next/server";
 import { generateQuizAI } from "@/lib/gemini";
 import { requireAuth } from "@/lib/auth";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   const auth = await requireAuth(req, ["admin", "teacher", "student"]);
   if (auth.response) return auth.response;
+
+  // Rate Limiting (AI Quota & DoS Defense: max 15 requests per minute per user)
+  const rateLimitKey = `ai-quiz:${auth.session.id}`;
+  const rateCheck = checkRateLimit(rateLimitKey, 15, 60 * 1000);
+  if (!rateCheck.allowed) {
+    return rateLimitResponse(
+      rateCheck.retryAfterSec,
+      "AI generation rate limit reached. Please wait a few moments before requesting another quiz."
+    );
+  }
 
   try {
     const body = await req.json();

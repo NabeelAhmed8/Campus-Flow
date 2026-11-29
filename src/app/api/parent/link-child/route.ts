@@ -4,6 +4,11 @@ import { connectDB } from "@/lib/db";
 import { Student } from "@/models/Student";
 import { User } from "@/models/User";
 import { requireSchoolAuth } from "@/lib/auth";
+import {
+  checkRateLimit,
+  rateLimitResponse,
+  resetRateLimit,
+} from "@/lib/rate-limit";
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -17,6 +22,18 @@ export async function POST(req: Request) {
   if (auth.response) return auth.response;
 
   const { session, schoolObjId } = auth;
+
+  // Rate Limiting (Anti-Enumeration / Roll Number Guessing Defense)
+  const rateLimitKey = `link-child:${session.id}`;
+  const rateCheck = checkRateLimit(rateLimitKey, 5, 10 * 60 * 1000);
+  if (!rateCheck.allowed) {
+    return rateLimitResponse(
+      rateCheck.retryAfterSec,
+      `Too many link attempts. Please wait ${Math.ceil(
+        rateCheck.retryAfterSec / 60
+      )} minutes before trying again.`
+    );
+  }
 
   try {
     await connectDB();
@@ -46,6 +63,22 @@ export async function POST(req: Request) {
       );
     }
 
+    // Guardian Anti-Hijack Guard: Prevent unauthorized parents from claiming another family's student
+    const currentGuardianEmail = (matchedStudent.guardianEmail || "").toLowerCase().trim();
+    const parentEmail = session.email.toLowerCase().trim();
+    const isPlaceholderEmail =
+      !currentGuardianEmail || currentGuardianEmail.endsWith("@campusflow.edu");
+
+    if (!isPlaceholderEmail && currentGuardianEmail !== parentEmail) {
+      return NextResponse.json(
+        {
+          error:
+            "This student record is registered with another guardian email address. Please contact your school administrator.",
+        },
+        { status: 403 }
+      );
+    }
+
     const existingLinked = session.linkedStudentIds || [];
     if (existingLinked.includes(matchedStudent._id.toString())) {
       return NextResponse.json(
@@ -69,6 +102,19 @@ export async function POST(req: Request) {
         },
       }
     );
+
+    if (isPlaceholderEmail) {
+      await Student.updateOne(
+        { _id: matchedStudent._id },
+        {
+          $set: {
+            guardianEmail: parentEmail,
+            guardianName: session.name || "Guardian",
+          },
+        }
+      );
+    }
+    resetRateLimit(rateLimitKey);
 
     return NextResponse.json(
       {

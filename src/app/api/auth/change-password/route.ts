@@ -2,10 +2,27 @@ import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { User } from "@/models/User";
 import { hashPassword, requireAuth, verifyPassword } from "@/lib/auth";
+import {
+  checkRateLimit,
+  rateLimitResponse,
+  resetRateLimit,
+} from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   const auth = await requireAuth(req);
   if (auth.response) return auth.response;
+
+  // Rate Limiting (Defense against credential guessing/stuffing on active sessions)
+  const rateLimitKey = `pwd-change:${auth.session.id}`;
+  const rateCheck = checkRateLimit(rateLimitKey, 5, 10 * 60 * 1000);
+  if (!rateCheck.allowed) {
+    return rateLimitResponse(
+      rateCheck.retryAfterSec,
+      `Too many password change attempts. Please wait ${Math.ceil(
+        rateCheck.retryAfterSec / 60
+      )} minutes before trying again.`
+    );
+  }
 
   try {
     await connectDB();
@@ -65,6 +82,7 @@ export async function POST(req: Request) {
 
     user.password = hashPassword(newPassword);
     await user.save();
+    resetRateLimit(rateLimitKey);
 
     return NextResponse.json({
       success: true,

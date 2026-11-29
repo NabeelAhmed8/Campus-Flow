@@ -11,6 +11,12 @@ import {
   isValidRole,
   verifyPassword,
 } from "@/lib/auth";
+import {
+  checkRateLimit,
+  getClientIp,
+  rateLimitResponse,
+  resetRateLimit,
+} from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   try {
@@ -38,6 +44,31 @@ export async function POST(req: Request) {
       );
     }
 
+    // Rate Limiting (Brute-Force & Credential Stuffing Defense)
+    const clientIp = getClientIp(req);
+    const ipLimitKey = `login:ip:${clientIp}`;
+    const accountLimitKey = `login:acc:${clientIp}:${normalizedEmail}`;
+
+    const ipCheck = checkRateLimit(ipLimitKey, 25, 15 * 60 * 1000);
+    if (!ipCheck.allowed) {
+      return rateLimitResponse(
+        ipCheck.retryAfterSec,
+        `Too many login attempts from your network. Please wait ${Math.ceil(
+          ipCheck.retryAfterSec / 60
+        )} minutes before trying again.`
+      );
+    }
+
+    const accountCheck = checkRateLimit(accountLimitKey, 5, 15 * 60 * 1000);
+    if (!accountCheck.allowed) {
+      return rateLimitResponse(
+        accountCheck.retryAfterSec,
+        `Account temporarily locked due to multiple failed login attempts. Please wait ${Math.ceil(
+          accountCheck.retryAfterSec / 60
+        )} minutes before trying again.`
+      );
+    }
+
     // Authenticate user against institutional records
     const user = await User.findOne({ email: normalizedEmail });
     if (!user) {
@@ -50,11 +81,20 @@ export async function POST(req: Request) {
     // Verify password with timing-safe salted scrypt check (and auto-upgrade legacy hashes)
     const { valid, needsRehash } = verifyPassword(password, user.password || "");
     if (!valid) {
+      const remainingAttempts = accountCheck.remaining;
+      const warning =
+        remainingAttempts > 0
+          ? ` (${remainingAttempts} attempt${remainingAttempts === 1 ? "" : "s"} remaining before temporary lockout)`
+          : "";
       return NextResponse.json(
-        { error: "Incorrect password. Please verify your credentials." },
+        { error: `Incorrect password. Please verify your credentials.${warning}` },
         { status: 401 }
       );
     }
+
+    // Login successful — reset rate limit counters
+    resetRateLimit(accountLimitKey);
+    resetRateLimit(ipLimitKey);
 
     // Verify role boundary
     const requestedRole = typeof role === "string" ? role.toLowerCase().trim() : "";
