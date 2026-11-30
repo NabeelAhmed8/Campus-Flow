@@ -85,8 +85,6 @@ export function verifyPassword(
 // Email OTP Generation & Timing-Safe HMAC Verification
 // ============================================================================
 
-let runtimeOtpSecret: string | null = null;
-
 function getOtpSecret(): string {
   const secret = (
     process.env.SESSION_SECRET ||
@@ -94,18 +92,14 @@ function getOtpSecret(): string {
     ""
   ).trim();
 
-  if (
-    secret &&
-    !secret.includes("development-secret") &&
-    !secret.includes("change-in-production")
-  ) {
+  if (secret && secret.length >= 16) {
     return secret;
   }
 
-  if (!runtimeOtpSecret) {
-    runtimeOtpSecret = crypto.randomBytes(32).toString("hex");
-  }
-  return runtimeOtpSecret;
+  return (
+    process.env.MONGODB_URI ||
+    "campusflow_default_otp_secret_key_32chars"
+  ).trim();
 }
 
 export function generateOtpCode(): string {

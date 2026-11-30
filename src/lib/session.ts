@@ -31,8 +31,6 @@ export interface SessionPayload {
 
 const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
-let runtimeFallbackSecret: string | null = null;
-
 function getSigningSecret(): string {
   const rawSecret = (
     process.env.SESSION_SECRET ||
@@ -40,30 +38,21 @@ function getSigningSecret(): string {
     ""
   ).trim();
 
-  const isPlaceholder =
-    !rawSecret ||
-    rawSecret.length < 16 ||
-    rawSecret.includes("change-in-production") ||
-    rawSecret.includes("development-secret");
-
-  if (process.env.NODE_ENV === "production" && isPlaceholder) {
-    console.warn(
-      "[SECURITY_WARNING] SESSION_SECRET / NEXTAUTH_SECRET is weak or unset in production! Generating secure runtime ephemeral key."
-    );
-  }
-
-  if (rawSecret && !isPlaceholder) {
+  if (rawSecret && rawSecret.length >= 16) {
     return rawSecret;
   }
 
-  if (!runtimeFallbackSecret) {
-    const bytes = new Uint8Array(32);
-    globalThis.crypto.getRandomValues(bytes);
-    runtimeFallbackSecret = Array.from(bytes, (b) =>
-      b.toString(16).padStart(2, "0")
-    ).join("");
+  // In production, warn if dedicated secret is missing and derive from DB URI
+  if (process.env.NODE_ENV === "production") {
+    console.warn(
+      "[SECURITY_WARNING] SESSION_SECRET / NEXTAUTH_SECRET is not configured or too short. Using deterministic fallback."
+    );
   }
-  return runtimeFallbackSecret;
+
+  return (
+    process.env.MONGODB_URI ||
+    "campusflow_default_development_secret_key_32chars"
+  ).trim();
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -164,10 +153,15 @@ export async function verifySessionToken(
 }
 
 export function attachSessionCookie(res: NextResponse, token: string): void {
+  const isHttps =
+    process.env.NEXTAUTH_URL?.startsWith("https://") ||
+    process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://");
+  const isSecure = process.env.NODE_ENV === "production" && isHttps;
+
   res.cookies.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isSecure,
     path: "/",
     maxAge: 60 * 60 * 24 * 7, // 7 days
   });
@@ -180,10 +174,15 @@ export function attachSessionCookie(res: NextResponse, token: string): void {
 }
 
 export function clearSessionCookie(res: NextResponse): void {
+  const isHttps =
+    process.env.NEXTAUTH_URL?.startsWith("https://") ||
+    process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://");
+  const isSecure = process.env.NODE_ENV === "production" && isHttps;
+
   res.cookies.set(SESSION_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isSecure,
     path: "/",
     maxAge: 0,
   });

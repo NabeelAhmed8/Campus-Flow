@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   GraduationCap,
   ArrowRight,
@@ -68,7 +67,6 @@ const LOGIN_PORTALS = [
 ];
 
 export default function LoginPage() {
-  const router = useRouter();
   const [selectedRole, setSelectedRole] = useState<PortalRole>("admin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -127,11 +125,13 @@ export default function LoginPage() {
 
       syncClientAuthStorage(data.user);
 
+      const targetRole = data.user?.role || selectedRole;
+      const targetPath = `/${targetRole}`;
+
       toast.success(`Welcome back ${data.user.name}! Loading ${activePortal.title}...`);
       setTimeout(() => {
-        setLoading(false);
-        router.push(activePortal.target);
-      }, 600);
+        window.location.href = targetPath;
+      }, 400);
     } catch {
       toast.error("Unable to connect to the authentication server. Please check your connection.");
       setLoading(false);
